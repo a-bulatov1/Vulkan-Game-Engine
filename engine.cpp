@@ -89,7 +89,6 @@ struct UniformBufferObject {
 
 /*
 to refactor:
-	transitionImageLayout() and transition_image_layout() are two extremely similar functions, tutorial does it but why? can be combined
 	cmake currently gets libraries like stb and tinyobjloader from a folder that contains the .h files, can be changed to fetch in on build
 */
 
@@ -896,7 +895,16 @@ class Engine {
 		);
 
 		vk::raii::CommandBuffer commandBuffer = beginSingleTimeCommands();
-		transitionImageLayout(commandBuffer, textureImage, vk::ImageLayout::eUndefined, vk::ImageLayout::eTransferDstOptimal, mipLevels);
+		transitionImageLayout(
+			commandBuffer, textureImage, 
+			vk::ImageLayout::eUndefined, 
+			vk::ImageLayout::eTransferDstOptimal, 
+			{}, 
+			vk::AccessFlagBits2::eTransferWrite,
+			vk::PipelineStageFlagBits2::eTopOfPipe,
+			vk::PipelineStageFlagBits2::eTransfer,
+			vk::ImageAspectFlagBits::eColor,
+			mipLevels);
 		copyBufferToImage(commandBuffer, stagingBuffer, textureImage, static_cast<uint32_t>(texWidth), static_cast<uint32_t>(texHeight));
 		generateMipmaps(commandBuffer, textureImage, vk::Format::eR8G8B8A8Srgb, texWidth, texHeight, mipLevels);
 		endSingleTimeCommands(std::move(commandBuffer));
@@ -1052,36 +1060,8 @@ class Engine {
 		return {std::move(image), std::move(imageMemory)};
 	}
 
-	void transitionImageLayout(vk::raii::CommandBuffer &commandBuffer, const vk::raii::Image &image, vk::ImageLayout oldLayout, vk::ImageLayout newLayout, uint32_t mipLevels) {
-		vk::ImageMemoryBarrier barrier{
-			.oldLayout           = oldLayout,
-		    .newLayout           = newLayout,
-		    .srcQueueFamilyIndex = vk::QueueFamilyIgnored,
-		    .dstQueueFamilyIndex = vk::QueueFamilyIgnored,
-		    .image               = image,
-		    .subresourceRange    = {.aspectMask = vk::ImageAspectFlagBits::eColor, .levelCount = mipLevels, .layerCount = 1}
-		};
-
-		vk::PipelineStageFlags sourceStage;
-		vk::PipelineStageFlags destinationStage;
-
-		if (oldLayout == vk::ImageLayout::eUndefined && newLayout == vk::ImageLayout::eTransferDstOptimal) {
-			barrier.srcAccessMask = {};
-			barrier.dstAccessMask = vk::AccessFlagBits::eTransferWrite;
-			sourceStage      = vk::PipelineStageFlagBits::eTopOfPipe;
-			destinationStage = vk::PipelineStageFlagBits::eTransfer;
-		} else if (oldLayout == vk::ImageLayout::eTransferDstOptimal && newLayout == vk::ImageLayout::eShaderReadOnlyOptimal) {
-			barrier.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
-			barrier.dstAccessMask = vk::AccessFlagBits::eShaderRead;
-			sourceStage      = vk::PipelineStageFlagBits::eTransfer;
-			destinationStage = vk::PipelineStageFlagBits::eFragmentShader;
-		} else {
-			throw std::invalid_argument("unsupported layout transition!");
-		}
-		commandBuffer.pipelineBarrier(sourceStage, destinationStage, {}, {}, {}, barrier);
-	}
-
-	void transition_image_layout(
+	void transitionImageLayout(
+		vk::raii::CommandBuffer &commandBuffer,
 	    vk::Image               image,
 	    vk::ImageLayout         old_layout,
 	    vk::ImageLayout         new_layout,
@@ -1089,7 +1069,8 @@ class Engine {
 	    vk::AccessFlags2        dst_access_mask,
 	    vk::PipelineStageFlags2 src_stage_mask,
 	    vk::PipelineStageFlags2 dst_stage_mask,
-	    vk::ImageAspectFlags    image_aspect_flags) {
+	    vk::ImageAspectFlags    image_aspect_flags,
+		uint32_t				mipLevels) {
 		vk::ImageMemoryBarrier2 barrier = {
 		    .srcStageMask        = src_stage_mask,
 		    .srcAccessMask       = src_access_mask,
@@ -1103,7 +1084,7 @@ class Engine {
 		    .subresourceRange    = {
 		           .aspectMask     = image_aspect_flags,
 		           .baseMipLevel   = 0,
-		           .levelCount     = 1,
+		           .levelCount     = mipLevels,
 		           .baseArrayLayer = 0,
 		           .layerCount     = 1
 			}
@@ -1113,9 +1094,8 @@ class Engine {
 		    .imageMemoryBarrierCount = 1,
 		    .pImageMemoryBarriers    = &barrier
 		};
-		commandBuffers[frameIndex].pipelineBarrier2(dependency_info);
+		commandBuffer.pipelineBarrier2(dependency_info);
 	}
-
 
 	vk::raii::CommandBuffer beginSingleTimeCommands() {
 		vk::CommandBufferAllocateInfo allocInfo{
@@ -1137,7 +1117,6 @@ class Engine {
 		graphicsQueue.submit(submitInfo, nullptr);
 		graphicsQueue.waitIdle();
 	}
-
 
 	void loadModel() {
 		// Use tinygltf to load the model instead of tinyobjloader
@@ -1246,7 +1225,6 @@ class Engine {
 				}
 			}
 		}
-		std::cout << "images in glb: " << model.images.size() << "\n";
 	}
 
 	void createVertexBuffer() {
@@ -1383,39 +1361,38 @@ class Engine {
 
 		// Before starting rendering, transition the swapchain image to COLOR_ATTACHMENT_OPTIMAL
 		// 1) Multisampled color attachment image -> ColorAttachmentOptimal
-		transition_image_layout(
-		    *colorImage,
+		transitionImageLayout(
+			commandBuffer, *colorImage,
 		    vk::ImageLayout::eUndefined,
 		    vk::ImageLayout::eColorAttachmentOptimal,
 		    vk::AccessFlagBits2::eColorAttachmentWrite,
 		    vk::AccessFlagBits2::eColorAttachmentWrite,
 		    vk::PipelineStageFlagBits2::eColorAttachmentOutput,
 		    vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-		    vk::ImageAspectFlagBits::eColor
+		    vk::ImageAspectFlagBits::eColor, 1
 		);
 		// 2) Depth attachment image -> DepthStencilAttachmentOptimal
-		transition_image_layout(
-		    *depthImage,
+		transitionImageLayout(
+			commandBuffer, *depthImage,
 		    vk::ImageLayout::eUndefined,
 		    vk::ImageLayout::eDepthAttachmentOptimal,
 		    vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
 		    vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
 		    vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests,
 		    vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests,
-		    vk::ImageAspectFlagBits::eDepth
+		    vk::ImageAspectFlagBits::eDepth, 1
 		);
 		// 3) Resolve (swapchain) image -> ColorAttachmentOptimal
-		transition_image_layout(
-		    swapChainImages[imageIndex],
+		transitionImageLayout(
+			commandBuffer, swapChainImages[imageIndex],
 		    vk::ImageLayout::eUndefined,
 		    vk::ImageLayout::eColorAttachmentOptimal,
 		    {},                                                        // srcAccessMask (no need to wait for previous operations)
 		    vk::AccessFlagBits2::eColorAttachmentWrite,                // dstAccessMask
 		    vk::PipelineStageFlagBits2::eColorAttachmentOutput,        // srcStage
 		    vk::PipelineStageFlagBits2::eColorAttachmentOutput,        // dstStage
-		    vk::ImageAspectFlagBits::eColor
+		    vk::ImageAspectFlagBits::eColor, 1
 		);
-
 
 		// Clear values for color and depth
 		vk::ClearValue clearColor{};
