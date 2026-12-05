@@ -1,4 +1,4 @@
-build/
 .vscode/
-shaders/compile.sh
-shaders/slang.spv
+build/
+Vulkan-Game-Engine.code-workspace
+CMakePresets.json
