@@ -1,5 +1,5 @@
 # rm -rf build/
-# cmake --preset debug
+# cmake --preset debug_windows
 # cmake --build --preset debug --target run
 
 cmake_minimum_required(VERSION 3.29)
@@ -13,6 +13,21 @@ find_package(glm REQUIRED)
 find_package(Vulkan 1.4.335 REQUIRED)
 
 find_program(SLANGC_EXECUTABLE slangc HINTS $ENV{VULKAN_SDK}/bin REQUIRED)
+
+option(EXPORT_MODELS "Export .blend files to .glb during configure" ON)
+
+if(EXPORT_MODELS)
+    # reconfigure (and so re-export) when a .blend is added, removed, or edited
+    file(GLOB BLEND_FILES CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/blend/*.blend)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${BLEND_FILES})
+
+    execute_process(COMMAND python autoexportmodels.py
+        WORKING_DIRECTORY ${CMAKE_CURRENT_LIST_DIR}
+        RESULT_VARIABLE EXPORT_RESULT)
+    if(NOT EXPORT_RESULT EQUAL 0)
+        message(FATAL_ERROR "Model export failed (${EXPORT_RESULT})")
+    endif()
+endif()
 
 # --- Executable ---
 add_executable(engine engine.cpp)
@@ -50,7 +65,9 @@ if(SLANG_SHADER_SOURCES)
 endif()
 
 # --- Assets ---
-file(GLOB MODEL_FILES ${CMAKE_CURRENT_SOURCE_DIR}/models/*.obj)
+file(GLOB MODEL_FILES 
+    ${CMAKE_CURRENT_SOURCE_DIR}/models/*.obj
+    ${CMAKE_CURRENT_SOURCE_DIR}/models/*.glb)
 if(MODEL_FILES)
     file(COPY ${MODEL_FILES} DESTINATION ${CMAKE_BINARY_DIR}/engine/models)
 endif()
