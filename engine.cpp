@@ -241,6 +241,7 @@ class Engine {
 		loadModel();
 		createVertexBuffer();
 		createIndexBuffer();
+		setupGameObjects();
 		createUniformBuffers();
 	    createDescriptorPool();
 		createDescriptorSets();
@@ -1285,79 +1286,130 @@ class Engine {
 
 		copyBuffer(stagingBuffer, indexBuffer, bufferSize);
 	}
+
+	void setupGameObjects() {
+		// Object 1 - Center
+		gameObjects[0].position = {0.0f, 0.0f, 0.0f};
+		gameObjects[0].rotation = {0.0f, 0.0f, 0.0f};
+		gameObjects[0].scale = {1.0f, 1.0f, 1.0f};
+
+		// Object 2 - Left
+		gameObjects[1].position = {-2.0f, 0.0f, -1.0f};
+		gameObjects[1].rotation = {0.0f, glm::radians(45.0f), 0.0f};
+		gameObjects[1].scale = {0.75f, 0.75f, 0.75f};
+
+		// Object 3 - Right
+		gameObjects[2].position = {2.0f, 0.0f, -1.0f};
+		gameObjects[2].rotation = {0.0f, glm::radians(-45.0f), 0.0f};
+		gameObjects[2].scale = {0.75f, 0.75f, 0.75f};
+	}
 	
 	void createUniformBuffers() {
-		for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
-			vk::DeviceSize bufferSize = sizeof(UniformBufferObject);
-			auto [buffer, bufferMem] = createBuffer(
-				bufferSize, vk::BufferUsageFlagBits::eUniformBuffer, vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent);
-			uniformBuffers.emplace_back(std::move(buffer));
-			uniformBuffersMemory.emplace_back(std::move(bufferMem));
-			uniformBuffersMapped.emplace_back(uniformBuffersMemory.back().mapMemory(0, bufferSize));
+		for (auto& gameObject : gameObjects) {
+			gameObject.uniformBuffers.clear();
+			gameObject.uniformBuffersMemory.clear();
+			gameObject.uniformBuffersMapped.clear();
+
+			for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
+				vk::DeviceSize bufferSize = sizeof(UniformBufferObject);
+				auto [buffer, bufferMem] = createBuffer(bufferSize, vk::BufferUsageFlagBits::eUniformBuffer,
+					vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent);
+				gameObject.uniformBuffers.emplace_back(std::move(buffer));
+				gameObject.uniformBuffersMemory.emplace_back(std::move(bufferMem));
+				gameObject.uniformBuffersMapped.emplace_back(gameObject.uniformBuffersMemory[i].mapMemory(0, bufferSize));
+			}
 		}
 	}
 
-	void updateUniformBuffer(uint32_t currentImage) {
-		static auto startTime = std::chrono::high_resolution_clock::now();
-		auto currentTime = std::chrono::high_resolution_clock::now();
-		float time = std::chrono::duration<float>(currentTime - startTime).count();
+	void updateUniformBuffers() {
+		static auto startTime     = std::chrono::high_resolution_clock::now();
+		static auto lastFrameTime = startTime;
+		auto        currentTime   = std::chrono::high_resolution_clock::now();
+		float       time          = std::chrono::duration<float>(currentTime - startTime).count();
+		float       deltaTime     = std::chrono::duration<float>(currentTime - lastFrameTime).count();
+		lastFrameTime             = currentTime;
 
-		UniformBufferObject ubo{};
-		ubo.model = glm::rotate(glm::mat4(1.0f), time * glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f));
-		ubo.view  = glm::lookAt(glm::vec3(2.0f, 2.0f, 2.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
-		ubo.proj  = // FOV, aspect ration, near and far clip planes
-		    glm::perspective(glm::radians(45.0f), static_cast<float>(swapChainExtent.width) / static_cast<float>(swapChainExtent.height), 0.1f, 10.0f);
-		memcpy(uniformBuffersMapped[currentImage], &ubo, sizeof(ubo));
+		// Camera and projection matrices (shared by all objects)
+		glm::mat4 view = glm::lookAt(glm::vec3(2.0f, 2.0f, 6.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+		glm::mat4 proj = glm::perspective(glm::radians(45.0f), static_cast<float>(swapChainExtent.width) / static_cast<float>(swapChainExtent.height), 0.1f, 20.0f);
+
+		// Update uniform buffers for each object
+		for (auto &gameObject : gameObjects) {
+			// Apply continuous rotation to the object based on frame time
+			const float rotationSpeed = 0.5f;                          // Rotation speed in radians per second
+			gameObject.rotation.y += rotationSpeed * deltaTime;        // Slow rotation around Y axis scaled by frame time
+
+			// Get the model matrix for this object
+			glm::mat4 model = gameObject.getModelMatrix();
+
+			// Create and update the UBO
+			UniformBufferObject ubo{
+			    .model = model,
+			    .view  = view,
+			    .proj  = proj};
+
+			// Copy the UBO data to the mapped memory
+			memcpy(gameObject.uniformBuffersMapped[frameIndex], &ubo, sizeof(ubo));
+		}
 	}
 
 	void createDescriptorPool() {
-		std::array<vk::DescriptorPoolSize, 2> poolSize{{
-			{.type = vk::DescriptorType::eUniformBuffer, .descriptorCount = MAX_FRAMES_IN_FLIGHT},
-		    {.type = vk::DescriptorType::eCombinedImageSampler, .descriptorCount = MAX_FRAMES_IN_FLIGHT}}};
+		std::array poolSize {
+			vk::DescriptorPoolSize(vk::DescriptorType::eUniformBuffer, MAX_OBJECTS * MAX_FRAMES_IN_FLIGHT),
+			vk::DescriptorPoolSize(vk::DescriptorType::eCombinedImageSampler, MAX_OBJECTS * MAX_FRAMES_IN_FLIGHT)
+		};
 		vk::DescriptorPoolCreateInfo poolInfo{
 			.flags = vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet,
-		    .maxSets = MAX_FRAMES_IN_FLIGHT,
-		    .poolSizeCount = static_cast<uint32_t>(poolSize.size()),
-		    .pPoolSizes = poolSize.data()
+			.maxSets = MAX_OBJECTS * MAX_FRAMES_IN_FLIGHT,
+			.poolSizeCount = static_cast<uint32_t>(poolSize.size()),
+			.pPoolSizes = poolSize.data()
 		};
 		descriptorPool = vk::raii::DescriptorPool(logicalDevice, poolInfo);
 	}
 
 	void createDescriptorSets() {
-		std::vector<vk::DescriptorSetLayout> layouts(MAX_FRAMES_IN_FLIGHT, *descriptorSetLayout);
-		vk::DescriptorSetAllocateInfo allocInfo{
-			.descriptorPool = descriptorPool,
-		    .descriptorSetCount = static_cast<uint32_t>(layouts.size()),
-		    .pSetLayouts = layouts.data()};
-
-		descriptorSets = logicalDevice.allocateDescriptorSets(allocInfo);
-
-		for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
-			vk::DescriptorBufferInfo bufferInfo{
-				.buffer = uniformBuffers[i], 
-				.offset = 0, 
-				.range = sizeof(UniformBufferObject)
-			};
-			vk::DescriptorImageInfo imageInfo{
-				.sampler = textureSampler, 
-				.imageView = textureImageView, 
-				.imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal
+		for (auto& gameObject : gameObjects) {
+			std::vector<vk::DescriptorSetLayout> layouts(MAX_FRAMES_IN_FLIGHT, *descriptorSetLayout);
+			vk::DescriptorSetAllocateInfo allocInfo{
+				.descriptorPool = *descriptorPool,
+				.descriptorSetCount = static_cast<uint32_t>(layouts.size()),
+				.pSetLayouts = layouts.data()
 			};
 
-			std::array<vk::WriteDescriptorSet, 2> descriptorWrites{{
-				{.dstSet          = descriptorSets[i],
-			     .dstBinding      = 0,
-			     .dstArrayElement = 0,
-			     .descriptorCount = 1,
-			     .descriptorType  = vk::DescriptorType::eUniformBuffer,
-			     .pBufferInfo     = &bufferInfo},
-			    {.dstSet          = descriptorSets[i],
-			     .dstBinding      = 1,
-			     .dstArrayElement = 0,
-			     .descriptorCount = 1,
-			     .descriptorType  = vk::DescriptorType::eCombinedImageSampler,
-			     .pImageInfo      = &imageInfo}}};
-			logicalDevice.updateDescriptorSets(descriptorWrites, {});
+			gameObject.descriptorSets.clear();
+			gameObject.descriptorSets = logicalDevice.allocateDescriptorSets(allocInfo);
+
+			for (size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++) {
+				vk::DescriptorBufferInfo bufferInfo{
+					.buffer = *gameObject.uniformBuffers[i],
+					.offset = 0,
+					.range = sizeof(UniformBufferObject)
+				};
+				vk::DescriptorImageInfo imageInfo{
+					.sampler = *textureSampler,
+					.imageView = *textureImageView,
+					.imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal
+				};
+				std::array descriptorWrites{
+					vk::WriteDescriptorSet{
+						.dstSet = *gameObject.descriptorSets[i],
+						.dstBinding = 0,
+						.dstArrayElement = 0,
+						.descriptorCount = 1,
+						.descriptorType = vk::DescriptorType::eUniformBuffer,
+						.pBufferInfo = &bufferInfo
+					},
+					vk::WriteDescriptorSet{
+						.dstSet = *gameObject.descriptorSets[i],
+						.dstBinding = 1,
+						.dstArrayElement = 0,
+						.descriptorCount = 1,
+						.descriptorType = vk::DescriptorType::eCombinedImageSampler,
+						.pImageInfo = &imageInfo
+					}
+				};
+				logicalDevice.updateDescriptorSets(descriptorWrites, {});
+			}
 		}
 	}
 
@@ -1477,8 +1529,16 @@ class Engine {
 		commandBuffer.setScissor(0, vk::Rect2D(vk::Offset2D(0, 0), swapChainExtent));
 		commandBuffer.bindVertexBuffers(0, *vertexBuffer, {0});
 		commandBuffer.bindIndexBuffer(*indexBuffer, 0, vk::IndexType::eUint32);
-		commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipelineLayout, 0, *descriptorSets[frameIndex], nullptr);
-		commandBuffer.drawIndexed(indices.size(), 1, 0, 0, 0);
+		for (const auto& gameObject : gameObjects) {
+			commandBuffer.bindDescriptorSets(
+				vk::PipelineBindPoint::eGraphics,
+				*pipelineLayout,
+				0,
+				*gameObject.descriptorSets[frameIndex],
+				nullptr
+			);
+			commandBuffer.drawIndexed(indices.size(), 1, 0, 0, 0);
+		}
 
 		if (appInfo.profileSupported) {
 			commandBuffer.endRendering();
@@ -1550,7 +1610,7 @@ class Engine {
 
 		logicalDevice.resetFences(*inFlightFences[frameIndex]);
 
-		updateUniformBuffer(frameIndex);
+		updateUniformBuffers();
 		commandBuffers[frameIndex].reset();
 		recordCommandBuffer(imageIndex);
 
@@ -1646,7 +1706,19 @@ class Engine {
 	}
 
 	void cleanup() {
-		cleanupSwapChain();
+		for (auto& gameObject : gameObjects) {
+			for (size_t i = 0; i < gameObject.uniformBuffersMemory.size(); i++) {
+				if (gameObject.uniformBuffersMapped[i] != nullptr) {
+					gameObject.uniformBuffersMemory[i].unmapMemory();
+				}
+			}
+
+			gameObject.uniformBuffers.clear();
+			gameObject.uniformBuffersMemory.clear();
+			gameObject.uniformBuffersMapped.clear();
+			gameObject.descriptorSets.clear();
+		}
+
 		glfwDestroyWindow(window);
 		glfwTerminate();
 	}
