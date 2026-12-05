@@ -1,4 +1,3 @@
 .vscode/
 build/
-Vulkan-Game-Engine.code-workspace
 CMakePresets.json
