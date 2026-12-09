@@ -4,6 +4,7 @@
 #include <vulkan_profiles.hpp>
 #include <GLFW/glfw3.h>
 
+#include "ECS/types.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -58,6 +59,7 @@ struct UniformBufferObject {
     glm::mat4 proj;
 };
 
+// todo: move this into a component
 struct GameObject {
     glm::vec3 position = {0.0f, 0.0f, 0.0f};
     glm::vec3 rotation = {0.0f, 0.0f, 0.0f};
@@ -83,7 +85,7 @@ struct GameObject {
     }
 };
 
-class Engine {
+class Engine : public System {
   public:
 	void run();
 

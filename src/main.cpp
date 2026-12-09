@@ -2,7 +2,10 @@
 #include <exception>
 #include <iostream>
 
-#include "engine.h"
+#include "ECS/coordinator.hpp"
+#include "systems/renderSystem.h"
+
+Coordinator coordinator;
 
 int main() {
 	try {

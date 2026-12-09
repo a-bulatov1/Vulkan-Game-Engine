@@ -1,4 +1,6 @@
-#include "engine.h"
+#include "renderSystem.h"
+
+#include "ECS/coordinator.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -31,7 +33,7 @@ constexpr bool enableValidationLayers = true;
 #endif
 
 constexpr int MAX_FRAMES_IN_FLIGHT = 2;
-
+extern Coordinator coordinator;
 
 void Engine::run() {
 	initWindow();
